@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VideoForge Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0a0a0a;
+      color: #ffffff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: #1a1a2e;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .logo {
+      font-size: 20px;
+      font-weight: bold;
+      color: #4ECDC4;
+    }
+
+    .controls {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    button {
+      background: #4ECDC4;
+      color: #0a0a0a;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    button:hover {
+      background: #3dbdb5;
+    }
+
+    button.secondary {
+      background: rgba(255, 255, 255, 0.1);
+      color: #ffffff;
+    }
+
+    button.secondary:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .canvas-container {
+      position: relative;
+      background: #000000;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+    }
+
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 70vh;
+    }
+
+    .timeline {
+      width: 100%;
+      max-width: 1200px;
+      margin-top: 20px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .timeline input[type="range"] {
+      flex: 1;
+      height: 6px;
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 3px;
+      outline: none;
+    }
+
+    .timeline input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #4ECDC4;
+      cursor: pointer;
+    }
+
+    .time-display {
+      font-family: monospace;
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.7);
+      min-width: 120px;
+    }
+
+    .info {
+      margin-top: 12px;
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.4);
+    }
+
+    .export-progress {
+      width: 100%;
+      max-width: 400px;
+      margin-top: 16px;
+      display: none;
+    }
+
+    .export-progress.active {
+      display: block;
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: #4ECDC4;
+      border-radius: 4px;
+      transition: width 0.1s;
+      width: 0%;
+    }
+
+    .progress-text {
+      margin-top: 8px;
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.7);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">VideoForge Preview</div>
+    <div class="controls">
+      <button id="playBtn">Play</button>
+      <button id="stopBtn" class="secondary">Stop</button>
+      <button id="exportBtn" class="secondary">Export</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="canvas-container">
+      <canvas id="previewCanvas"></canvas>
+    </div>
+
+    <div class="timeline">
+      <span class="time-display" id="timeDisplay">0:00.00 / 0:00.00</span>
+      <input type="range" id="timelineSlider" min="0" max="1000" value="0" step="1">
+    </div>
+
+    <div class="info" id="infoText">Loading composition...</div>
+
+    <div class="export-progress" id="exportProgress">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="progress-text" id="progressText">Exporting... 0%</div>
+    </div>
+  </main>
+
+  <script type="module">
+    // VideoForge Preview Client
+    // This script loads the user's composition and provides playback controls.
+
+    let composition = null;
+    let renderer = null;
+    let isPlaying = false;
+    let animationId = null;
+    let currentTime = 0;
+    let lastTimestamp = null;
+
+    const canvas = document.getElementById('previewCanvas');
+    const ctx = canvas.getContext('2d');
+    const playBtn = document.getElementById('playBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const timelineSlider = document.getElementById('timelineSlider');
+    const timeDisplay = document.getElementById('timeDisplay');
+    const infoText = document.getElementById('infoText');
+    const exportProgress = document.getElementById('exportProgress');
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
+
+    /**
+     * Format time as M:SS.mm
+     */
+    function formatTime(seconds) {
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `${mins}:${secs.toFixed(2).padStart(5, '0')}`;
+    }
+
+    /**
+     * Update the time display and slider position.
+     */
+    function updateTimeDisplay() {
+      if (!composition) return;
+      const duration = composition.config.duration;
+      timeDisplay.textContent = `${formatTime(currentTime)} / ${formatTime(duration)}`;
+      timelineSlider.value = (currentTime / duration) * 1000;
+    }
+
+    /**
+     * Render the current frame.
+     */
+    function renderCurrentFrame() {
+      if (!renderer) return;
+      renderer.renderFrame(currentTime);
+      updateTimeDisplay();
+    }
+
+    /**
+     * Start playback animation.
+     */
+    function startPlayback() {
+      if (!composition || isPlaying) return;
+      isPlaying = true;
+      playBtn.textContent = 'Pause';
+      lastTimestamp = null;
+
+      function animate(timestamp) {
+        if (!isPlaying) return;
+
+        if (lastTimestamp !== null) {
+          const delta = (timestamp - lastTimestamp) / 1000;
+          currentTime += delta;
+
+          if (currentTime >= composition.config.duration) {
+            currentTime = 0; // Loop
+          }
+        }
+
+        lastTimestamp = timestamp;
+        renderCurrentFrame();
+        animationId = requestAnimationFrame(animate);
+      }
+
+      animationId = requestAnimationFrame(animate);
+    }
+
+    /**
+     * Stop playback.
+     */
+    function stopPlayback() {
+      isPlaying = false;
+      playBtn.textContent = 'Play';
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+      currentTime = 0;
+      renderCurrentFrame();
+    }
+
+    /**
+     * Toggle play/pause.
+     */
+    function togglePlayback() {
+      if (isPlaying) {
+        isPlaying = false;
+        playBtn.textContent = 'Play';
+        if (animationId) {
+          cancelAnimationFrame(animationId);
+          animationId = null;
+        }
+      } else {
+        startPlayback();
+      }
+    }
+
+    // Event listeners
+    playBtn.addEventListener('click', togglePlayback);
+    stopBtn.addEventListener('click', stopPlayback);
+
+    timelineSlider.addEventListener('input', (e) => {
+      if (!composition) return;
+      const wasPlaying = isPlaying;
+      if (isPlaying) {
+        isPlaying = false;
+        if (animationId) cancelAnimationFrame(animationId);
+      }
+      currentTime = (e.target.value / 1000) * composition.config.duration;
+      renderCurrentFrame();
+      if (wasPlaying) startPlayback();
+    });
+
+    exportBtn.addEventListener('click', async () => {
+      if (!composition) return;
+      // Export functionality would be implemented here
+      // using VideoExporter from the library
+      alert('Export is available through the library API. See documentation for details.');
+    });
+
+    // Initialize - try to load the composition
+    async function init() {
+      try {
+        // Dynamic import of the composition
+        // In a real setup, this would import from the user's project
+        const module = await import('/src/index.ts');
+        const comp = module.composition || module.default;
+
+        if (comp && comp.config) {
+          composition = comp;
+
+          // Initialize canvas
+          canvas.width = comp.config.width;
+          canvas.height = comp.config.height;
+
+          // Create renderer
+          const { CanvasRenderer } = await import('/src/index.ts');
+          renderer = new CanvasRenderer(comp, canvas);
+
+          // Render first frame
+          renderCurrentFrame();
+
+          // Update info
+          infoText.textContent = `${comp.config.width}x${comp.config.height} | ${comp.config.fps}fps | ${comp.config.duration}s`;
+        } else {
+          infoText.textContent = 'No composition found. Make sure your entry file exports a VideoComposition.';
+        }
+      } catch (error) {
+        infoText.textContent = `Error loading composition: ${error.message}`;
+        console.error('Failed to load composition:', error);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
